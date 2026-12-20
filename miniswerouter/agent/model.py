@@ -37,6 +37,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
+from minisweagent.exceptions import FormatError
 from minisweagent.models.litellm_model import LitellmModel, LitellmModelConfig
 
 from swerouter.agent.loop import ModelPoolEntry
@@ -81,6 +82,24 @@ class StepRecord:
     latency_ms: float
     started_at: float
     finished_at: float
+
+
+class ToolCallFormatError(FormatError):
+    """Keep the rejected response separate from mini's retry messages."""
+
+    def __init__(self, error: FormatError, response: Any) -> None:
+        super().__init__(*error.messages)
+        self.rejected_message = response.choices[0].message.model_dump()
+        self.rejected_message["extra"] = {"response": response.model_dump()}
+
+
+class _RoutedLitellmModel(LitellmModel):
+    def _parse_actions(self, response) -> list[dict]:
+        # mini raises before returning the message (including provider usage).
+        try:
+            return super()._parse_actions(response)
+        except FormatError as error:
+            raise ToolCallFormatError(error, response) from error
 
 
 class RouterAwareModel:
@@ -215,7 +234,7 @@ class RouterAwareModel:
         if self._format_error_template is not None:
             cfg_kwargs["format_error_template"] = self._format_error_template
 
-        return LitellmModel(config_class=LitellmModelConfig, **cfg_kwargs)
+        return _RoutedLitellmModel(config_class=LitellmModelConfig, **cfg_kwargs)
 
     # ------------------------------------------------------------------
     # mini Model Protocol
@@ -269,11 +288,20 @@ class RouterAwareModel:
                 f"pool {list(self._submodels)}"
             )
         submodel = self._submodels[model_id]
-        pool_entry = self._pool[model_id]
-
         started_at = time.time()
         t0 = time.perf_counter()
-        message = submodel.query(messages, **kwargs)
+        try:
+            message = submodel.query(messages, **kwargs)
+        except ToolCallFormatError as error:
+            self._record_response(error.rejected_message, model_id, step_index, started_at, t0)
+            raise
+        self._record_response(message, model_id, step_index, started_at, t0)
+        return message
+
+    def _record_response(
+        self, message: dict, model_id: str, step_index: int, started_at: float, t0: float
+    ) -> None:
+        pool_entry = self._pool[model_id]
         latency_ms = (time.perf_counter() - t0) * 1000.0
         finished_at = time.time()
 
@@ -322,7 +350,6 @@ class RouterAwareModel:
                 finished_at=finished_at,
             )
         )
-        return message
 
     def format_message(self, **kwargs) -> dict:
         """Delegate to template sub-model -- all pool members share the
@@ -379,6 +406,7 @@ def _step_cost_from_buckets(
 
 __all__ = [
     "RouterAwareModel",
+    "ToolCallFormatError",
     "RouterAwareModelConfig",
     "StepRecord",
 ]

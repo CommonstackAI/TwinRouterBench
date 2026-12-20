@@ -34,10 +34,11 @@ from swerouter.router import (
     CacheStateSnapshot,
     Router,
     RouterContext,
+    RouterDecision,
     RunConfig,
     validate_decision,
 )
-from miniswerouter.agent.model import RouterAwareModel, StepRecord
+from miniswerouter.agent.model import RouterAwareModel, StepRecord, ToolCallFormatError
 
 
 class MiniRouterAgent(DefaultAgent):
@@ -123,15 +124,28 @@ class MiniRouterAgent(DefaultAgent):
         )
         model_id = decision.model_id
 
-        message = self.model.query_as(
-            model_id, self.messages, step_index=step_index
-        )
-        self.cost += float(message["extra"].get("cost", 0.0))
+        try:
+            message = self.model.query_as(model_id, self.messages, step_index=step_index)
+        except ToolCallFormatError as error:
+            # mini adds its own correction prompt. Never execute or append the
+            # rejected assistant turn to the conversation.
+            self._account_call(ctx, decision, error.rejected_message, error=error)
+            raise
         self.add_messages(message)
-
-        self._update_cache_after_call(model_id, step_index)
-        self._write_trace_row(ctx, decision, message)
+        self._account_call(ctx, decision, message)
         return message
+
+    def _account_call(
+        self,
+        ctx: RouterContext,
+        decision: RouterDecision,
+        message: dict,
+        *,
+        error: ToolCallFormatError | None = None,
+    ) -> None:
+        self.cost += message["extra"]["cost"]
+        self._update_cache_after_call(decision.model_id, ctx.step_index)
+        self._write_trace_row(ctx, decision, message, error=error)
 
     # ------------------------------------------------------------------
     # router context / cache bookkeeping
@@ -187,6 +201,8 @@ class MiniRouterAgent(DefaultAgent):
         ctx: RouterContext,
         decision: Any,
         message: Mapping[str, Any],
+        *,
+        error: ToolCallFormatError | None = None,
     ) -> None:
         extra = message.get("extra") or {}
         sw = dict(extra.get("swerouter") or {})
@@ -246,6 +262,11 @@ class MiniRouterAgent(DefaultAgent):
                 ctx.cache_state, sw.get("model_id", "")
             ),
         }
+        if error is not None:
+            row["error"] = {
+                "type": "FormatError",
+                "messages": [item["content"] for item in error.messages],
+            }
         with self._trace_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
