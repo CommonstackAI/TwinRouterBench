@@ -156,6 +156,36 @@
         ],
         "notes": "Reviewed submission on the locked 100. Cost is traced API spend. Three rejected Gemini calls totaling $0.5997 were billed but not written into the trace.",
         "source": "https://github.com/CommonstackAI/TwinRouterBench/issues/8"
+      },
+      {
+        "id": "jiuwen_router_v3",
+        "name": "JiuwenRouterV3",
+        "kind": "Submitted router",
+        "benchmark": "SWE-bench Verified heldout",
+        "cases": 100,
+        "resolved": 80,
+        "resolve_rate": 0.8,
+        "patch_applied": 100,
+        "total_cost_usd": 17.799050415,
+        "avg_cost_usd": 0.17799050415,
+        "median_cost_usd": 0.1446567904,
+        "total_steps": 6777,
+        "avg_steps": 67.77,
+        "median_steps": 61.5,
+        "finished_by": {
+          "Submitted": 100
+        },
+        "model_distribution": {
+          "deepseek/deepseek-v3.2": 4167,
+          "google/gemini-3-flash-preview": 1067,
+          "minimax/minimax-m2.7": 1516,
+          "anthropic/claude-opus-4.6": 27
+        },
+        "badges": [
+          "Submitted"
+        ],
+        "notes": "Step-level routing on the locked 100. The official bill is $29.799050415 including $12 in penalties. Cost and step counts cover 6,777 recorded calls. Eleven attempts with tool-call errors have no usage records.",
+        "source": "https://github.com/CommonstackAI/TwinRouterBench/issues/16"
       }
     ]
   },
